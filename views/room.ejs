@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title><%= room.name %> - KE Campus Chat</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body data-room="<%= room.slug %>">
+  <header class="topbar">
+    <div class="brand"><a href="/dashboard">⬅ Back</a> • <%= room.name %></div>
+    <div class="user">
+      <span><strong><%= user.first_name %></strong> (<%= user.university %>)</span>
+      <form method="POST" action="/logout" style="display:inline;">
+        <button class="link" type="submit">Logout</button>
+      </form>
+    </div>
+  </header>
+  <main class="room-layout container">
+    <section class="presence">
+      <h3>Online</h3>
+      <ul id="presence-list"></ul>
+    </section>
+
+    <section class="chat">
+      <ul id="messages"></ul>
+      <form id="chat-form">
+        <input id="message-input" autocomplete="off" placeholder="Type a message" />
+        <button type="submit">Send</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/client.js"></script>
+</body>
+</html>

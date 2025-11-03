@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dashboard - KE Campus Chat</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">KE Campus Chat</div>
+    <div class="user">
+      <span>Hi, <strong><%= user.first_name %></strong> (<%= user.university %>)</span>
+      <form method="POST" action="/logout" style="display:inline;">
+        <button class="link" type="submit">Logout</button>
+      </form>
+    </div>
+  </header>
+  <main class="container">
+    <h2>Choose a section to join</h2>
+
+    <div class="grid">
+      <% rooms.filter(r => ['fun','sex','hookups','politics'].includes(r.slug)).forEach(r => { %>
+        <a class="card room" href="/room/<%= r.slug %>">
+          <div class="room-name"><%= r.name %></div>
+          <div class="room-desc">Live chat</div>
+        </a>
+      <% }) %>
+    </div>
+
+    <h3>Studies</h3>
+    <div class="grid">
+      <% rooms.filter(r => r.slug.startsWith('studies-')).forEach(r => { %>
+        <a class="card room" href="/room/<%= r.slug %>">
+          <div class="room-name"><%= r.name %></div>
+          <div class="room-desc">Course discussions</div>
+        </a>
+      <% }) %>
+    </div>
+  </main>
+</body>
+</html>
