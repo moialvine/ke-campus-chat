@@ -14,24 +14,32 @@
 
   // AV elements
   const localVideo = document.getElementById('localVideo');
-  const remoteVideo = document.getElementById('remoteVideo');
+  const remoteVideos = document.getElementById('remoteVideos');
   const startCamBtn = document.getElementById('startCamBtn');
+  const startMicOnlyBtn = document.getElementById('startMicOnlyBtn');
   const toggleMicBtn = document.getElementById('toggleMicBtn');
   const toggleCamBtn = document.getElementById('toggleCamBtn');
   const endCallBtn = document.getElementById('endCallBtn');
   const callStatus = document.getElementById('callStatus');
 
-  let peers = {};
-  let pc = null;
+  let peers = {}; // peerId -> RTCPeerConnection
+  let streams = {}; // peerId -> MediaStream
   let localStream = null;
-  let currentCallPeerId = null;
+  let currentPresence = []; // latest presence list
 
   function setStatus(text) {
     if (callStatus) callStatus.textContent = text || '';
   }
 
+  function emitMediaState() {
+    const videoOn = !!(localStream && localStream.getVideoTracks()[0] && localStream.getVideoTracks()[0].enabled);
+    const audioOn = !!(localStream && localStream.getAudioTracks()[0] && localStream.getAudioTracks()[0].enabled);
+    socket.emit('media-state', { video: videoOn, audio: audioOn });
+  }
+
   // Presence rendering (with Call buttons)
   socket.on('presence', (list) => {
+    currentPresence = list;
     presenceList.innerHTML = '';
     list.forEach(({ id, name }) => {
       const li = document.createElement('li');
@@ -42,7 +50,7 @@
         const btn = document.createElement('button');
         btn.textContent = 'Call';
         btn.className = 'small';
-        btn.addEventListener('click', () => initiateCall(id));
+        btn.addEventListener('click', () => startPeerWith(id));
         li.appendChild(btn);
       } else {
         const you = document.createElement('em');
@@ -50,6 +58,12 @@
         li.appendChild(you);
       }
       presenceList.appendChild(li);
+    });
+
+    // Clean up videos for peers no longer present
+    const presentIds = new Set(list.map(p => p.id));
+    Object.keys(peers).forEach(pid => {
+      if (!presentIds.has(pid)) removePeer(pid);
     });
   });
 
@@ -71,6 +85,24 @@
   });
 
   // WebRTC helpers
+  function ensureVideoEl(peerId) {
+    let el = document.getElementById(`remoteVideo-${peerId}`);
+    if (!el) {
+      const card = document.createElement('div');
+      card.className = 'video-card';
+      const label = document.createElement('div');
+      label.className = 'label';
+      label.textContent = 'Remote';
+      el = document.createElement('video');
+      el.autoplay = true; el.playsInline = true;
+      el.id = `remoteVideo-${peerId}`;
+      card.appendChild(label);
+      card.appendChild(el);
+      if (remoteVideos) remoteVideos.appendChild(card);
+    }
+    return el;
+  }
+
   function createPeerConnection(targetId) {
     const configuration = {
       iceServers: [
@@ -78,7 +110,7 @@
         { urls: 'stun:global.stun.twilio.com:3478?transport=udp' }
       ]
     };
-    pc = new RTCPeerConnection(configuration);
+    const pc = new RTCPeerConnection(configuration);
 
     pc.onicecandidate = (event) => {
       if (event.candidate) {
@@ -86,11 +118,15 @@
       }
     };
     pc.ontrack = (event) => {
-      if (remoteVideo) remoteVideo.srcObject = event.streams[0];
+      streams[targetId] = event.streams[0];
+      const el = ensureVideoEl(targetId);
+      el.srcObject = streams[targetId];
     };
     if (localStream) {
       localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
     }
+    peers[targetId] = pc;
+    return pc;
   }
 
   async function ensureLocalMedia() {
@@ -98,6 +134,7 @@
     try {
       localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
       if (localVideo) localVideo.srcObject = localStream;
+      emitMediaState();
       return localStream;
     } catch (e) {
       setStatus('Could not access camera/mic.');
@@ -105,49 +142,58 @@
     }
   }
 
-  async function initiateCall(targetId) {
+  async function ensureAudioOnly() {
+    if (localStream) return localStream;
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      if (localVideo) localVideo.srcObject = new MediaStream();
+      emitMediaState();
+      return localStream;
+    } catch (e) {
+      setStatus('Could not access microphone.');
+      throw e;
+    }
+  }
+
+  async function startPeerWith(targetId) {
     try {
       await ensureLocalMedia();
-      createPeerConnection(targetId);
-      currentCallPeerId = targetId;
+      const pc = createPeerConnection(targetId);
       socket.emit('call-user', { targetId });
-      // Create and send offer
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       socket.emit('webrtc-offer', { targetId, sdp: offer });
-      setStatus('Calling...');
+      setStatus('Connecting...');
     } catch {}
   }
 
   // Incoming call
   socket.on('incoming-call', async ({ fromId, fromName }) => {
-    const accept = confirm(`${fromName} is calling. Accept?`);
-    if (!accept) return;
+    // Auto-prepare to connect (no modal to ease mesh connections)
     await ensureLocalMedia();
-    createPeerConnection(fromId);
-    currentCallPeerId = fromId;
+    if (!peers[fromId]) createPeerConnection(fromId);
   });
 
   // Offer/Answer exchange
   socket.on('webrtc-offer', async ({ fromId, sdp }) => {
-    if (!pc) {
-      await ensureLocalMedia();
-      createPeerConnection(fromId);
-    }
+    await ensureLocalMedia();
+    const pc = peers[fromId] || createPeerConnection(fromId);
     await pc.setRemoteDescription(new RTCSessionDescription(sdp));
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
     socket.emit('webrtc-answer', { targetId: fromId, sdp: answer });
-    setStatus('In call');
+    setStatus('Connected');
   });
 
   socket.on('webrtc-answer', async ({ fromId, sdp }) => {
+    const pc = peers[fromId];
     if (!pc) return;
     await pc.setRemoteDescription(new RTCSessionDescription(sdp));
-    setStatus('In call');
+    setStatus('Connected');
   });
 
   socket.on('webrtc-ice-candidate', async ({ fromId, candidate }) => {
+    const pc = peers[fromId];
     if (!pc) return;
     try {
       await pc.addIceCandidate(new RTCIceCandidate(candidate));
@@ -157,6 +203,16 @@
   // UI controls
   if (startCamBtn) startCamBtn.addEventListener('click', async () => {
     await ensureLocalMedia();
+    // Try to connect to all present peers
+    currentPresence.filter(p => p.id !== socket.id).forEach(p => {
+      if (!peers[p.id]) startPeerWith(p.id);
+    });
+  });
+  if (startMicOnlyBtn) startMicOnlyBtn.addEventListener('click', async () => {
+    await ensureAudioOnly();
+    currentPresence.filter(p => p.id !== socket.id).forEach(p => {
+      if (!peers[p.id]) startPeerWith(p.id);
+    });
   });
   if (toggleMicBtn) toggleMicBtn.addEventListener('click', () => {
     if (!localStream) return;
@@ -164,6 +220,7 @@
     if (!track) return;
     track.enabled = !track.enabled;
     toggleMicBtn.textContent = track.enabled ? 'Mute Mic' : 'Unmute Mic';
+    emitMediaState();
   });
   if (toggleCamBtn) toggleCamBtn.addEventListener('click', () => {
     if (!localStream) return;
@@ -171,16 +228,51 @@
     if (!track) return;
     track.enabled = !track.enabled;
     toggleCamBtn.textContent = track.enabled ? 'Turn Camera Off' : 'Turn Camera On';
+    emitMediaState();
   });
   if (endCallBtn) endCallBtn.addEventListener('click', () => {
-    if (pc) {
-      pc.getSenders().forEach(s => s.track && s.track.stop());
-      pc.close();
-    }
-    pc = null;
-    currentCallPeerId = null;
+    Object.entries(peers).forEach(([pid, pc]) => {
+      try { pc.close(); } catch {}
+    });
+    peers = {};
+    Object.keys(streams).forEach(pid => removePeer(pid));
     setStatus('Call ended');
-    if (localVideo && localStream) localVideo.srcObject = localStream;
-    // Do not stop local stream entirely; keep camera available
+  });
+
+  function removePeer(peerId) {
+    const el = document.getElementById(`remoteVideo-${peerId}`);
+    if (el && el.parentElement) el.parentElement.remove();
+    if (peers[peerId]) { try { peers[peerId].close(); } catch {} delete peers[peerId]; }
+    delete streams[peerId];
+  }
+
+  // Reflect media state from others
+  socket.on('media-state', ({ id, video, audio }) => {
+    const badgeId = `media-badge-${id}`;
+    let badge = document.getElementById(badgeId);
+    if (!badge) {
+      badge = document.createElement('div');
+      badge.id = badgeId;
+      badge.className = 'status';
+      const card = document.getElementById(`remoteVideo-${id}`)?.parentElement;
+      if (card) card.appendChild(badge);
+    }
+    badge.textContent = `${audio ? '🎤' : '🔇'} ${video ? '📹' : '🚫'}`;
+  });
+  socket.on('media-states', (states) => {
+    Object.entries(states || {}).forEach(([id, st]) => {
+      const evt = new CustomEvent('media-state');
+      socket.emit('media-state', st); // ensure ours is sent too
+      const badgeId = `media-badge-${id}`;
+      let badge = document.getElementById(badgeId);
+      if (!badge) {
+        badge = document.createElement('div');
+        badge.id = badgeId;
+        badge.className = 'status';
+        const card = document.getElementById(`remoteVideo-${id}`)?.parentElement;
+        if (card) card.appendChild(badge);
+      }
+      badge.textContent = `${st.audio ? '🎤' : '🔇'} ${st.video ? '📹' : '🚫'}`;
+    });
   });
 })();

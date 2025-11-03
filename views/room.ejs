@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title><%= room.name %> - KE Campus Chat</title>
+  <title><%= room.name %> - Kenyan Campus Chat</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body data-room="<%= room.slug %>">
   <header class="topbar">
-    <div class="brand"><a href="/dashboard">⬅ Back</a> • <%= room.name %></div>
+    <div class="brand"><a href="/dashboard">⬅ Back</a> • Kenyan Campus Chat • <%= room.name %></div>
     <div class="user">
       <span><strong><%= user.first_name %></strong> (<%= user.university %>)</span>
       <form method="POST" action="/logout" style="display:inline;">
@@ -37,13 +37,12 @@
           <div class="label">You</div>
           <video id="localVideo" autoplay playsinline muted></video>
         </div>
-        <div class="video-card">
-          <div class="label">Remote</div>
-          <video id="remoteVideo" autoplay playsinline></video>
-        </div>
+        <div class="video-card" style="display:none"></div>
       </div>
+      <div class="videos" id="remoteVideos"></div>
       <div class="av-controls">
         <button id="startCamBtn" type="button">Start Camera</button>
+        <button id="startMicOnlyBtn" type="button" class="button-secondary">Start Mic Only</button>
         <button id="toggleMicBtn" type="button">Mute Mic</button>
         <button id="toggleCamBtn" type="button">Turn Camera Off</button>
         <button id="endCallBtn" type="button" class="danger">End Call</button>

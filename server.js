@@ -8,6 +8,7 @@ import http from 'http';
 import bcrypt from 'bcryptjs';
 import { Low } from 'lowdb';
 import { JSONFile } from 'lowdb/node';
+import mongoose from 'mongoose';
 import { nanoid } from 'nanoid';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -17,12 +18,45 @@ const __dirname = path.dirname(__filename);
 const dataDir = path.join(__dirname, 'data');
 if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 
-// LowDB JSON database
-const dbFile = path.join(dataDir, 'db.json');
-const adapter = new JSONFile(dbFile);
-const db = new Low(adapter, { users: [] });
-await db.read();
-db.data ||= { users: [] };
+// Data layer: prefer MongoDB if MONGODB_URI is set; otherwise LowDB JSON
+let db, UserModel, useMongo = false;
+if (process.env.MONGODB_URI) {
+  try {
+    await mongoose.connect(process.env.MONGODB_URI, { dbName: process.env.MONGODB_DB || 'ke_campus_chat' });
+    const userSchema = new mongoose.Schema({
+      email: { type: String, unique: true, required: true },
+      password_hash: { type: String, required: true },
+      first_name: String,
+      university: String,
+      created_at: { type: Date, default: Date.now }
+    });
+    UserModel = mongoose.model('User', userSchema);
+    useMongo = true;
+  } catch (e) {
+    console.error('MongoDB connection failed, falling back to file DB');
+  }
+}
+if (!useMongo) {
+  const dbFile = path.join(dataDir, 'db.json');
+  const adapter = new JSONFile(dbFile);
+  db = new Low(adapter, { users: [] });
+  await db.read();
+  db.data ||= { users: [] };
+}
+
+// Simple user store abstraction
+const Users = {
+  async findByEmail(email) {
+    if (useMongo) return await UserModel.findOne({ email });
+    return (db.data.users || []).find(u => u.email === email) || null;
+  },
+  async create(user) {
+    if (useMongo) return await UserModel.create(user);
+    db.data.users.push(user);
+    await db.write();
+    return user;
+  }
+};
 
 // Predefined sections and courses
 const sections = [
@@ -122,21 +156,19 @@ app.post('/register', async (req, res) => {
     return res.render('register', { error: 'Please select a valid university from the list.', universities: kenyanUniversities });
   }
   try {
-    const users = db.data.users;
-    const exists = users.find(u => u.email === email.toLowerCase());
-    if (exists) return res.render('register', { error: 'Email already registered.', universities: kenyanUniversities });
+    const existing = await Users.findByEmail(email.toLowerCase());
+    if (existing) return res.render('register', { error: 'Email already registered.', universities: kenyanUniversities });
     const password_hash = bcrypt.hashSync(password, 10);
-    const user = {
-      id: nanoid(),
+    const user = await Users.create({
+      id: useMongo ? undefined : nanoid(),
       email: email.toLowerCase(),
       password_hash,
       first_name: first_name.trim(),
       university: university.trim(),
-      created_at: new Date().toISOString()
-    };
-    users.push(user);
-    await db.write();
-    req.session.user = { id: user.id, email: user.email, first_name: user.first_name, university: user.university };
+      created_at: useMongo ? undefined : new Date().toISOString()
+    });
+    const uid = useMongo ? String(user._id) : user.id;
+    req.session.user = { id: uid, email: user.email, first_name: user.first_name, university: user.university };
     res.redirect('/dashboard');
   } catch (e) {
     res.render('register', { error: 'Registration failed.', universities: kenyanUniversities });
@@ -148,14 +180,15 @@ app.get('/login', (req, res) => {
   res.render('login', { error: null });
 });
 
-app.post('/login', (req, res) => {
+app.post('/login', async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) return res.render('login', { error: 'Email and password required.' });
-  const user = db.data.users.find(u => u.email === email.toLowerCase());
+  const user = await Users.findByEmail(email.toLowerCase());
   if (!user) return res.render('login', { error: 'Invalid credentials.' });
   const ok = bcrypt.compareSync(password, user.password_hash);
   if (!ok) return res.render('login', { error: 'Invalid credentials.' });
-  req.session.user = { id: user.id, email: user.email, first_name: user.first_name, university: user.university };
+  const uid = useMongo ? String(user._id) : user.id;
+  req.session.user = { id: uid, email: user.email, first_name: user.first_name, university: user.university };
   res.redirect('/dashboard');
 });
 
@@ -177,6 +210,8 @@ app.get('/room/:slug', requireAuth, (req, res) => {
 
 // Presence tracking: roomSlug -> Map(socketId -> displayName)
 const presence = new Map();
+// Media states: roomSlug -> Map(socketId -> { video: boolean, audio: boolean })
+const mediaStates = new Map();
 
 io.on('connection', (socket) => {
   const sess = socket.request && socket.request.session;
@@ -198,6 +233,8 @@ io.on('connection', (socket) => {
     socket.join(roomSlug);
     addPresence(roomSlug, socket.id, displayName);
     io.to(roomSlug).emit('presence', getPresenceList(roomSlug));
+    // Send current media states snapshot to newcomer
+    socket.emit('media-states', getMediaStates(roomSlug));
   });
 
   socket.on('chatMessage', ({ roomSlug, text }) => {
@@ -208,6 +245,13 @@ io.on('connection', (socket) => {
       ts: Date.now()
     };
     io.to(roomSlug).emit('chatMessage', msg);
+  });
+
+  // Media state updates from client
+  socket.on('media-state', ({ video, audio }) => {
+    if (!currentRoom) return;
+    setMediaState(currentRoom, socket.id, { video: !!video, audio: !!audio });
+    socket.to(currentRoom).emit('media-state', { id: socket.id, video: !!video, audio: !!audio });
   });
 
   // WebRTC signaling for 1:1 calls within a room
@@ -228,6 +272,7 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => {
     if (currentRoom) {
       removePresence(currentRoom, socket.id);
+      clearMediaState(currentRoom, socket.id);
       io.to(currentRoom).emit('presence', getPresenceList(currentRoom));
     }
   });
@@ -246,6 +291,23 @@ function removePresence(roomSlug, socketId) {
 function getPresenceList(roomSlug) {
   const m = presence.get(roomSlug) || new Map();
   return Array.from(m.entries()).map(([id, name]) => ({ id, name }));
+}
+
+function setMediaState(roomSlug, socketId, state) {
+  if (!mediaStates.has(roomSlug)) mediaStates.set(roomSlug, new Map());
+  mediaStates.get(roomSlug).set(socketId, { video: !!state.video, audio: !!state.audio });
+}
+function clearMediaState(roomSlug, socketId) {
+  const m = mediaStates.get(roomSlug);
+  if (!m) return;
+  m.delete(socketId);
+  if (m.size === 0) mediaStates.delete(roomSlug);
+}
+function getMediaStates(roomSlug) {
+  const m = mediaStates.get(roomSlug) || new Map();
+  const obj = {};
+  for (const [id, st] of m.entries()) obj[id] = st;
+  return obj;
 }
 
 const PORT = process.env.PORT || 3000;

@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Dashboard - KE Campus Chat</title>
+  <title>Dashboard - Kenyan Campus Chat</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">KE Campus Chat</div>
+    <div class="brand">Kenyan Campus Chat</div>
     <div class="user">
       <span>Hi, <strong><%= user.first_name %></strong> (<%= user.university %>)</span>
       <form method="POST" action="/logout" style="display:inline;">
@@ -22,7 +22,13 @@
     <div class="grid">
       <% rooms.filter(r => ['fun','sex','hookups','politics'].includes(r.slug)).forEach(r => { %>
         <a class="card room" href="/room/<%= r.slug %>">
-          <div class="room-name"><%= r.name %></div>
+          <div class="room-name">
+            <% if (r.slug==='fun') { %>🎉<% } %>
+            <% if (r.slug==='sex') { %>❤️<% } %>
+            <% if (r.slug==='hookups') { %>✨<% } %>
+            <% if (r.slug==='politics') { %>🗳️<% } %>
+            <span style="margin-left:6px"><%= r.name %></span>
+          </div>
           <div class="room-desc">Live chat</div>
         </a>
       <% }) %>
@@ -32,7 +38,7 @@
     <div class="grid">
       <% rooms.filter(r => r.slug.startsWith('studies-')).forEach(r => { %>
         <a class="card room" href="/room/<%= r.slug %>">
-          <div class="room-name"><%= r.name %></div>
+          <div class="room-name">📚 <span style="margin-left:6px"><%= r.name %></span></div>
           <div class="room-desc">Course discussions</div>
         </a>
       <% }) %>
