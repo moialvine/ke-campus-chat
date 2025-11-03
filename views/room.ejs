@@ -29,6 +29,27 @@
         <button type="submit">Send</button>
       </form>
     </section>
+    
+    <section class="av-panel">
+      <h3>Audio/Video Call (optional)</h3>
+      <div class="videos">
+        <div class="video-card">
+          <div class="label">You</div>
+          <video id="localVideo" autoplay playsinline muted></video>
+        </div>
+        <div class="video-card">
+          <div class="label">Remote</div>
+          <video id="remoteVideo" autoplay playsinline></video>
+        </div>
+      </div>
+      <div class="av-controls">
+        <button id="startCamBtn" type="button">Start Camera</button>
+        <button id="toggleMicBtn" type="button">Mute Mic</button>
+        <button id="toggleCamBtn" type="button">Turn Camera Off</button>
+        <button id="endCallBtn" type="button" class="danger">End Call</button>
+      </div>
+      <div id="callStatus" class="status"></div>
+    </section>
   </main>
 
   <script src="/socket.io/socket.io.js"></script>

@@ -61,6 +61,30 @@ app.set('views', path.join(__dirname, 'views'));
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
 
+// Kenyan universities list (sample, extendable)
+const kenyanUniversities = [
+  'University of Nairobi',
+  'Kenyatta University',
+  'Moi University',
+  'Jomo Kenyatta University of Agriculture and Technology',
+  'Egerton University',
+  'Maseno University',
+  'Masinde Muliro University of Science and Technology',
+  'Dedan Kimathi University of Technology',
+  'Technical University of Kenya',
+  'University of Eldoret',
+  'Chuka University',
+  'Meru University of Science and Technology',
+  'Pwani University',
+  'Kisii University',
+  'South Eastern Kenya University',
+  'Kaimosi Friends University',
+  'Murang’a University of Technology',
+  'Kibabii University',
+  'Rongo University',
+  'Garissa University'
+];
+
 const sessionMiddleware = session({
   secret: process.env.SESSION_SECRET || 'change-this-secret',
   resave: false,
@@ -86,18 +110,21 @@ app.get('/', (req, res) => {
 
 app.get('/register', (req, res) => {
   if (req.session.user) return res.redirect('/dashboard');
-  res.render('register', { error: null });
+  res.render('register', { error: null, universities: kenyanUniversities });
 });
 
 app.post('/register', async (req, res) => {
   const { email, password, first_name, university } = req.body;
   if (!email || !password || !first_name || !university) {
-    return res.render('register', { error: 'All fields are required.' });
+    return res.render('register', { error: 'All fields are required.', universities: kenyanUniversities });
+  }
+  if (!kenyanUniversities.includes(university)) {
+    return res.render('register', { error: 'Please select a valid university from the list.', universities: kenyanUniversities });
   }
   try {
     const users = db.data.users;
     const exists = users.find(u => u.email === email.toLowerCase());
-    if (exists) return res.render('register', { error: 'Email already registered.' });
+    if (exists) return res.render('register', { error: 'Email already registered.', universities: kenyanUniversities });
     const password_hash = bcrypt.hashSync(password, 10);
     const user = {
       id: nanoid(),
@@ -112,7 +139,7 @@ app.post('/register', async (req, res) => {
     req.session.user = { id: user.id, email: user.email, first_name: user.first_name, university: user.university };
     res.redirect('/dashboard');
   } catch (e) {
-    res.render('register', { error: 'Registration failed.' });
+    res.render('register', { error: 'Registration failed.', universities: kenyanUniversities });
   }
 });
 
@@ -183,6 +210,21 @@ io.on('connection', (socket) => {
     io.to(roomSlug).emit('chatMessage', msg);
   });
 
+  // WebRTC signaling for 1:1 calls within a room
+  socket.on('call-user', ({ targetId }) => {
+    if (!currentRoom) return;
+    io.to(targetId).emit('incoming-call', { fromId: socket.id, fromName: displayName });
+  });
+  socket.on('webrtc-offer', ({ targetId, sdp }) => {
+    io.to(targetId).emit('webrtc-offer', { fromId: socket.id, sdp });
+  });
+  socket.on('webrtc-answer', ({ targetId, sdp }) => {
+    io.to(targetId).emit('webrtc-answer', { fromId: socket.id, sdp });
+  });
+  socket.on('webrtc-ice-candidate', ({ targetId, candidate }) => {
+    io.to(targetId).emit('webrtc-ice-candidate', { fromId: socket.id, candidate });
+  });
+
   socket.on('disconnect', () => {
     if (currentRoom) {
       removePresence(currentRoom, socket.id);
@@ -202,7 +244,8 @@ function removePresence(roomSlug, socketId) {
   if (m.size === 0) presence.delete(roomSlug);
 }
 function getPresenceList(roomSlug) {
-  return Array.from((presence.get(roomSlug) || new Map()).values()).sort();
+  const m = presence.get(roomSlug) || new Map();
+  return Array.from(m.entries()).map(([id, name]) => ({ id, name }));
 }
 
 const PORT = process.env.PORT || 3000;

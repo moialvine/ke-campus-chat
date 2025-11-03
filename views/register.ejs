@@ -24,7 +24,12 @@
         <input type="text" name="first_name" required />
       </label>
       <label>University
-        <input type="text" name="university" required placeholder="e.g., University of Nairobi" />
+        <select name="university" required>
+          <option value="" disabled selected>Select your university</option>
+          <% (universities || []).forEach(u => { %>
+            <option value="<%= u %>"><%= u %></option>
+          <% }) %>
+        </select>
       </label>
       <button type="submit">Create account</button>
     </form>
