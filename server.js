@@ -95,6 +95,32 @@ app.set('views', path.join(__dirname, 'views'));
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
 
+// ICE servers (STUN/TURN) configuration
+function buildIceServers() {
+  const ice = [];
+  const defaultStuns = [
+    'stun:stun.l.google.com:19302',
+    'stun:global.stun.twilio.com:3478?transport=udp'
+  ];
+  const extraStuns = (process.env.ICE_STUNS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  [...defaultStuns, ...extraStuns].forEach(url => ice.push({ urls: url }));
+
+  const turnUrl = process.env.TURN_URL; // e.g., turn:your.turn.server:3478
+  const turnUser = process.env.TURN_USERNAME;
+  const turnCred = process.env.TURN_CREDENTIAL;
+  if (turnUrl && turnUser && turnCred) {
+    ice.push({ urls: turnUrl, username: turnUser, credential: turnCred });
+  }
+  return ice;
+}
+
+app.get('/ice-config', (req, res) => {
+  res.json({ iceServers: buildIceServers() });
+});
+
 // Kenyan universities list (sample, extendable)
 const kenyanUniversities = [
   'University of Nairobi',

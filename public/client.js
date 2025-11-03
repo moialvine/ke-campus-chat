@@ -103,13 +103,23 @@
     return el;
   }
 
-  function createPeerConnection(targetId) {
-    const configuration = {
-      iceServers: [
+  let iceConfig = null;
+  async function getIceConfig() {
+    if (iceConfig) return iceConfig;
+    try {
+      const res = await fetch('/ice-config');
+      iceConfig = await res.json();
+    } catch {
+      iceConfig = { iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:global.stun.twilio.com:3478?transport=udp' }
-      ]
-    };
+      ]};
+    }
+    return iceConfig;
+  }
+
+  async function createPeerConnection(targetId) {
+    const configuration = await getIceConfig();
     const pc = new RTCPeerConnection(configuration);
 
     pc.onicecandidate = (event) => {
@@ -158,7 +168,7 @@
   async function startPeerWith(targetId) {
     try {
       await ensureLocalMedia();
-      const pc = createPeerConnection(targetId);
+      const pc = await createPeerConnection(targetId);
       socket.emit('call-user', { targetId });
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -171,13 +181,13 @@
   socket.on('incoming-call', async ({ fromId, fromName }) => {
     // Auto-prepare to connect (no modal to ease mesh connections)
     await ensureLocalMedia();
-    if (!peers[fromId]) createPeerConnection(fromId);
+    if (!peers[fromId]) await createPeerConnection(fromId);
   });
 
   // Offer/Answer exchange
   socket.on('webrtc-offer', async ({ fromId, sdp }) => {
     await ensureLocalMedia();
-    const pc = peers[fromId] || createPeerConnection(fromId);
+    const pc = peers[fromId] || await createPeerConnection(fromId);
     await pc.setRemoteDescription(new RTCSessionDescription(sdp));
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
